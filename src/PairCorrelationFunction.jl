@@ -284,7 +284,7 @@ end
 
 function computeVolume(center::AbstractVector{<:Real}, constants::Constants{3})
     x, y, z = center
-    V = zeros(Float64, length(constants.radii)-1)
+    V = zeros(Float64, length(constants.radii)) #! cumulative volume within each radius (including r = 0), as in the 2D case
     for x₀ in [x, constants.grid_size[1] - x]
         for y₀ in [y, constants.grid_size[2] - y]
             for z₀ in [z, constants.grid_size[3] - z]
@@ -292,11 +292,11 @@ function computeVolume(center::AbstractVector{<:Real}, constants::Constants{3})
             end
         end
     end
-    return V
+    return diff(V) #! shell volumes, one per annulus
 end
 
 function addOctantVolume!(V::Vector{Float64}, center::NTuple{3,Float64}, constants::Constants{3})
-    r, r2 = constants.radii[2:end], constants.radii2[2:end]
+    r, r2 = constants.radii, constants.radii2 #! all radii (including r = 0) so that V holds the cumulative volume at every radius
     x, y, z = sort([center...]) #! this algorithm works by assuming that x<=y<=z
 
     x2, y2, z2 = x^2, y^2, z^2
@@ -314,7 +314,11 @@ function addOctantVolume!(V::Vector{Float64}, center::NTuple{3,Float64}, constan
     V[.!rx] .+= (1 / 6) * π * (r[.!rx] .^ 3) #! volume of octant before reaching wall in x direction
 
     I0 = rx .&& .!ry #! indices of radii before hitting y wall
-    V[I0] .+= (1 / 12) * π * (3 * r2[I0] .- x2) #! volume of octant before reaching wall in y direction
+    #! for x < r <= y, the octant has crossed only the wall at distance x
+    #! octant volume = (1/8 ball) - (1/4 of the cap of the ball beyond the plane at distance x)
+    #!   = π r³ / 6 - π (r - x)² (2r + x) / 12
+    #!   = π x (3r² - x²) / 12
+    V[I0] .+= (1 / 12) * π * x * (3 * r2[I0] .- x2) #! volume of octant before reaching wall in y direction
 
     #! split depending on whether shells first reach z wall or xy edge
     #! next, the growing shell could either hit the z wall or reach the edge

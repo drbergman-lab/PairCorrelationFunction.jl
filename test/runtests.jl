@@ -122,3 +122,74 @@ end
     pcfplot(G_uniform)
 
 end
+
+@testset "Shell volumes" begin
+    computeVolume = PairCorrelationFunction.computeVolume
+
+    #! 2D: the annuli out to the domain diagonal tile the whole domain, wherever the center is
+    constants_2d = Constants((0.0, 900.0), (-100.0, 500.0), 20.0) #! radii extend past the domain diagonal
+    for relative_center in ([450.0, 300.0], [1.0, 1.0], [899.0, 2.0], [10.0, 590.0], [0.0, 300.0])
+        A = computeVolume(relative_center, constants_2d)
+        @test length(A) == length(constants_2d.radii) - 1
+        @test all(A .>= -1e-8 * constants_2d.domain_volume)
+        @test sum(A) ≈ constants_2d.domain_volume rtol = 1e-8
+    end
+
+    #! 3D: the shells out to the domain diagonal tile the whole domain, wherever the center is
+    constants_3d = Constants((0.0, 900.0), (-100.0, 500.0), (-450.0, 450.0), 20.0) #! radii extend past the domain diagonal
+    for relative_center in ([450.0, 300.0, 450.0], [1.0, 1.0, 1.0], [899.0, 2.0, 3.0], [10.0, 590.0, 880.0], [0.0, 300.0, 450.0], [100.0, 500.0, 450.0])
+        V = computeVolume(relative_center, constants_3d)
+        @test length(V) == length(constants_3d.radii) - 1
+        @test all(V .>= -1e-8 * constants_3d.domain_volume)
+        @test sum(V) ≈ constants_3d.domain_volume rtol = 1e-8
+    end
+
+    #! 3D, ball fully inside the domain: each shell is 4/3 π (r₂³ - r₁³)
+    cube = (-450.0, 450.0)
+    constants_cube = Constants(cube, cube, cube, 0.0:20.0:440.0)
+    r = collect(constants_cube.radii)
+    V = computeVolume([450.0, 450.0, 450.0], constants_cube)
+    @test V ≈ (4π / 3) .* diff(r .^ 3)
+
+    #! 3D, ball crossing walls: subtract the caps beyond each wall (valid while the caps do not overlap)
+    cap(r, h) = r <= h ? 0.0 : π * (r - h)^2 * (2r + h) / 3 #! volume of the part of a ball of radius r beyond a plane at distance h from its center
+
+    #! one wall at distance 100 (the other walls are at least 450 away)
+    cumulative = [(4π / 3) * ri^3 - cap(ri, 100.0) for ri in r]
+    @test computeVolume([100.0, 450.0, 450.0], constants_cube) ≈ diff(cumulative)
+
+    #! two walls at distances 100 and 150; caps do not overlap while r <= sqrt(100² + 150²) ≈ 180.3
+    constants_two_walls = Constants(cube, cube, cube, 0.0:10.0:180.0)
+    r = collect(constants_two_walls.radii)
+    cumulative = [(4π / 3) * ri^3 - cap(ri, 100.0) - cap(ri, 150.0) for ri in r]
+    @test computeVolume([100.0, 150.0, 450.0], constants_two_walls) ≈ diff(cumulative)
+end
+
+@testset "Uniform random points give g ≈ 1" begin
+    #! no fixed seed: with many points and an average over many annuli, these loose checks hold for any draw
+    n = 1500
+    average(v) = sum(v) / length(v)
+    away_from_zero(constants) = 0.1 .< (constants.radii[1:end-1] .+ constants.radii[2:end]) ./ 2 .< 0.8
+
+    #! 2D
+    constants = Constants((0.0, 1.0), (0.0, 2.0), 0.05)
+    sel = away_from_zero(constants)
+    points = [rand(n) (2 .* rand(n))]
+    g_self = pcf(points, constants)
+    @test abs(average(g_self.g[sel]) - 1) < 0.1
+    @test all(0.75 .< g_self.g[sel] .< 1.25)
+    g_cross = pcf(points, [rand(n) (2 .* rand(n))], constants)
+    @test abs(average(g_cross.g[sel]) - 1) < 0.1
+    @test all(0.75 .< g_cross.g[sel] .< 1.25)
+
+    #! 3D
+    constants = Constants((0.0, 1.0), (0.0, 2.0), (0.0, 1.5), 0.05)
+    sel = away_from_zero(constants)
+    points = [rand(n) (2 .* rand(n)) (1.5 .* rand(n))]
+    g_self = pcf(points, constants)
+    @test abs(average(g_self.g[sel]) - 1) < 0.1
+    @test all(0.75 .< g_self.g[sel] .< 1.25)
+    g_cross = pcf(points, [rand(n) (2 .* rand(n)) (1.5 .* rand(n))], constants)
+    @test abs(average(g_cross.g[sel]) - 1) < 0.1
+    @test all(0.75 .< g_cross.g[sel] .< 1.25)
+end
